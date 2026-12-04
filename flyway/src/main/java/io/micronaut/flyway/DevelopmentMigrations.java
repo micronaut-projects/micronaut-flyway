@@ -18,17 +18,24 @@ package io.micronaut.flyway;
 import io.micronaut.core.annotation.Internal;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
+import org.flywaydb.core.api.ResourceProvider;
+import org.flywaydb.core.api.callback.Event;
 import org.flywaydb.core.api.configuration.ClassicConfiguration;
 import org.flywaydb.core.api.configuration.Configuration;
 import org.flywaydb.core.api.migration.JavaMigration;
 import org.flywaydb.core.api.output.ValidateResult;
 import org.flywaydb.core.api.pattern.ValidatePattern;
+import org.flywaydb.core.api.resource.LoadableResource;
+import org.flywaydb.core.internal.configuration.models.EnvironmentModel;
+import org.flywaydb.core.internal.configuration.models.FlywayEnvironmentModel;
 import org.flywaydb.core.internal.plugin.PluginRegister;
 import org.flywaydb.core.internal.scanner.Scanner;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The migrations of an enabled data source, which {@link DevelopmentFlywayReloader} asks what a start would do.
@@ -43,17 +50,16 @@ record DevelopmentMigrations(Configuration configuration, boolean cleanSchema, b
 
     /**
      * Asks a {@link Flyway} of its own. Its configuration is a copy, with the settings of the extensions a customizer
-     * may have changed, but without callbacks, since asking runs none of what a start would run, and it finds the
-     * migrations with plugins of its own: the plugin that scans the class path keeps what it found, and copied
-     * configurations share it. Pending migrations are no failure, as they are none to a start.
+     * may have changed, but without callbacks of any kind, since asking runs none of what a start would run, and it
+     * finds the migrations with plugins of its own: the plugin that scans the class path keeps what it found, and
+     * copied configurations share it. Pending migrations are no failure, as they are none to a start.
      *
      * @return What a start would do
      */
     StartOutcome whatAStartWouldDo() {
         try {
             ClassicConfiguration probe = new ClassicConfiguration(configuration);
-            probe.setCallbacks();
-            probe.setSkipDefaultCallbacks(true);
+            withoutCallbacks(probe);
             if (probe.getResourceProvider() == null || probe.getJavaMigrationClassProvider() == null) {
                 ClassicConfiguration scanning = new ClassicConfiguration(configuration);
                 scanning.setPluginRegister(new PluginRegister());
@@ -65,10 +71,14 @@ record DevelopmentMigrations(Configuration configuration, boolean cleanSchema, b
                     probe.setJavaMigrationClassProvider(scanner);
                 }
             }
+            // Flyway runs the script callbacks it finds among the migrations whether or not it skips the default callbacks
+            probe.setResourceProvider(new WithoutCallbacks(probe.getResourceProvider(), probe.getSqlMigrationSeparator()));
             List<ValidatePattern> ignored = new ArrayList<>(List.of(configuration.getIgnoreMigrationPatterns()));
             ignored.add(ValidatePattern.fromPattern("*:pending"));
             probe.setIgnoreMigrationPatterns(ignored.toArray(ValidatePattern[]::new));
             Flyway flyway = new Flyway(probe);
+            // a Flyway adds the Java callbacks it finds in db/callback on the class path to its configuration
+            ((ClassicConfiguration) flyway.getConfiguration()).setCallbacks();
             ValidateResult validation = flyway.validateWithResult();
             if (!validation.validationSuccessful) {
                 if (cleanSchema) {
@@ -84,6 +94,67 @@ record DevelopmentMigrations(Configuration configuration, boolean cleanSchema, b
         } catch (FlywayException e) {
             // a start would fail the same way, migrations that clash for one
             return StartOutcome.refuse("Flyway cannot resolve the migrations as they are now, so a start would fail: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Removes the callbacks of a configuration: those it holds, those it names by class or location, here or in its
+     * environments, which it would load again when asked for its callbacks, and the default ones.
+     *
+     * @param probe The copy to ask with, whose model is a copy too
+     */
+    private static void withoutCallbacks(ClassicConfiguration probe) {
+        probe.setCallbacks();
+        probe.setCallbacksAsClassNames();
+        probe.setCallbackLocationsAsStrings();
+        probe.setSkipDefaultCallbacks(true);
+        Map<String, EnvironmentModel> environments = probe.getModernConfig().getEnvironments();
+        if (environments != null) {
+            for (EnvironmentModel environment : environments.values()) {
+                FlywayEnvironmentModel overrides = environment == null ? null : environment.getFlyway();
+                if (overrides != null) {
+                    overrides.setCallbacks(null);
+                    overrides.setCallbackLocations(null);
+                }
+            }
+        }
+    }
+
+    /**
+     * The resources of the migrations without those of callbacks: Flyway turns a script named after a callback event,
+     * such as beforeValidate.sh, into a callback.
+     *
+     * @param resources The resources
+     * @param separator The separator of a name and its description
+     */
+    private record WithoutCallbacks(ResourceProvider resources, String separator) implements ResourceProvider {
+
+        @Override
+        public @Nullable LoadableResource getResource(String name) {
+            return isCallback(name) ? null : resources.getResource(name);
+        }
+
+        @Override
+        public Collection<LoadableResource> getResources(String prefix, String... suffixes) {
+            return resources.getResources(prefix, suffixes).stream()
+                .filter(resource -> !isCallback(resource.getFilename()))
+                .toList();
+        }
+
+        private boolean isCallback(String path) {
+            String name = path.substring(path.lastIndexOf('/') + 1);
+            int dot = name.indexOf('.');
+            if (dot >= 0) {
+                name = name.substring(0, dot);
+            }
+            // the event comes first: a separator may also occur in its name
+            for (Event event : Event.values()) {
+                String id = event.getId();
+                if (name.equals(id) || !separator.isEmpty() && name.startsWith(id + separator)) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 

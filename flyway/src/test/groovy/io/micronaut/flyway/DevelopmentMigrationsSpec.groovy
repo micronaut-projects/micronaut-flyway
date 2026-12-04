@@ -7,6 +7,9 @@ import org.flywaydb.core.api.callback.Context
 import org.flywaydb.core.api.callback.Event
 import org.flywaydb.core.api.configuration.FluentConfiguration
 import org.flywaydb.core.api.migration.baseline.BaselineMigrationConfigurationExtension
+import org.codehaus.groovy.control.CompilationUnit
+import org.codehaus.groovy.control.CompilerConfiguration
+import spock.lang.IgnoreIf
 import spock.lang.Specification
 import spock.lang.TempDir
 
@@ -17,6 +20,8 @@ import java.nio.file.Path
  * What development mode asks Flyway before it restarts the application for a migration that changed.
  */
 class DevelopmentMigrationsSpec extends Specification {
+
+    static final List<String> RECORDED = Collections.synchronizedList([])
 
     @TempDir
     Path directory
@@ -147,6 +152,101 @@ class DevelopmentMigrationsSpec extends Specification {
         then:
         flyway.info().pending().length == 1
         outcome(flyway) == DevelopmentMigrations.StartOutcome.APPLY
+    }
+
+    void 'asking runs no Java callback named by its class, nor one Flyway finds in db/callback'() {
+        given: 'a callback in db/callback on the class path of the migrations'
+        Path root = Files.createDirectories(directory.resolve('classes'))
+        Files.writeString(Files.createDirectories(root.resolve('db/probe')).resolve('V1__owners.sql'), 'CREATE TABLE OWNERS (ID INT PRIMARY KEY);')
+        CompilationUnit unit = new CompilationUnit(new CompilerConfiguration(targetDirectory: root.toFile()), null, new GroovyClassLoader(getClass().classLoader))
+        unit.addSource('RecordingDbCallback.groovy', """
+            package db.callback
+            import org.flywaydb.core.api.callback.*
+            class RecordingDbCallback implements Callback {
+                boolean supports(Event event, Context context) { true }
+                boolean canHandleInTransaction(Event event, Context context) { true }
+                void handle(Event event, Context context) { ${DevelopmentMigrationsSpec.name}.RECORDED << ('db/callback ' + event) }
+                String getCallbackName() { 'db/callback' }
+            }
+        """)
+        unit.compile()
+        URLClassLoader loader = new URLClassLoader([root.toUri().toURL()] as URL[], getClass().classLoader)
+
+        and: 'one named by its class'
+        Flyway flyway = Flyway.configure(loader).dataSource(url, 'sa', '').locations('classpath:db/probe')
+            .callbacks(NamedCallback.name)
+            .load()
+        flyway.migrate()
+
+        expect: 'a start runs both'
+        RECORDED.any { it.startsWith('db/callback ') }
+        RECORDED.any { it.startsWith('named ') }
+
+        when:
+        RECORDED.clear()
+        DevelopmentMigrations.StartOutcome nothing = outcome(flyway)
+        Files.writeString(root.resolve('db/probe/V2__nick.sql'), 'ALTER TABLE OWNERS ADD COLUMN NICK VARCHAR(30);')
+        DevelopmentMigrations.StartOutcome apply = outcome(flyway)
+
+        then: 'asking runs neither'
+        nothing == DevelopmentMigrations.StartOutcome.NOTHING
+        apply == DevelopmentMigrations.StartOutcome.APPLY
+        RECORDED.isEmpty()
+
+        cleanup:
+        RECORDED.clear()
+        loader?.close()
+    }
+
+    @IgnoreIf({ os.windows })
+    void 'asking runs no script callback, among the migrations or in a callback location: #folder, separator #separator'() {
+        given:
+        Path migrations = Files.createDirectories(directory.resolve('migrations'))
+        Path scripts = Files.createDirectories(directory.resolve(folder))
+        Path ran = directory.resolve('ran')
+        Files.writeString(migrations.resolve("V1${separator}owners.sql"), 'CREATE TABLE OWNERS (ID INT PRIMARY KEY);')
+        FluentConfiguration configuration = Flyway.configure().dataSource(url, 'sa', '').locations("filesystem:${migrations}")
+            .sqlMigrationSeparator(separator)
+        if (scripts != migrations) {
+            configuration.callbackLocations("filesystem:${scripts}")
+        }
+        Flyway flyway = configuration.load()
+        flyway.migrate()
+        // a separator may occur in the name of an event too, as 'a' does
+        ['beforeValidate', "afterValidate${separator}note", 'beforeInfo', "afterInfo${separator}note"].each {
+            Files.writeString(scripts.resolve("${it}.sh"), "echo '${it}' >> '${ran}'\n")
+        }
+
+        expect: 'a start runs them'
+        flyway.validateWithResult().validationSuccessful
+        Files.readAllLines(ran) == ['beforeValidate', "afterValidate${separator}note".toString()]
+
+        when:
+        Files.delete(ran)
+        DevelopmentMigrations.StartOutcome nothing = outcome(flyway)
+        Files.writeString(migrations.resolve("V2${separator}nick.sql"), 'ALTER TABLE OWNERS ADD COLUMN NICK VARCHAR(30);')
+        DevelopmentMigrations.StartOutcome apply = outcome(flyway)
+
+        then: 'asking runs none'
+        nothing == DevelopmentMigrations.StartOutcome.NOTHING
+        apply == DevelopmentMigrations.StartOutcome.APPLY
+        !Files.exists(ran)
+
+        where:
+        folder       | separator
+        'migrations' | '__'
+        'callbacks'  | '__'
+        'migrations' | 'a'
+    }
+
+    /**
+     * A callback configured by its class name, which Flyway loads again when asked for its callbacks.
+     */
+    static class NamedCallback implements Callback {
+        boolean supports(Event event, Context context) { true }
+        boolean canHandleInTransaction(Event event, Context context) { true }
+        void handle(Event event, Context context) { RECORDED << ('named ' + event) }
+        String getCallbackName() { 'named' }
     }
 
     private FluentConfiguration configure() {
