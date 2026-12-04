@@ -30,13 +30,7 @@ import io.micronaut.runtime.event.annotation.EventListener;
 import io.micronaut.scheduling.io.watch.FileChangeBatch;
 import io.micronaut.scheduling.io.watch.FileWatcher;
 import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.FlywayException;
 import org.flywaydb.core.api.Location;
-import org.flywaydb.core.api.configuration.ClassicConfiguration;
-import org.flywaydb.core.api.configuration.Configuration;
-import org.flywaydb.core.api.output.ValidateResult;
-import org.flywaydb.core.api.pattern.ValidatePattern;
-import org.flywaydb.core.internal.plugin.PluginRegister;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -80,6 +74,8 @@ final class DevelopmentFlywayReloader {
     private final DevRuntime runtime;
     private final @Nullable FileWatcher fileWatcher;
     private final AtomicBoolean restarting = new AtomicBoolean();
+    private final AtomicBoolean asking = new AtomicBoolean();
+    private final AtomicBoolean askAgain = new AtomicBoolean();
 
     /**
      * @param context The context
@@ -107,7 +103,7 @@ final class DevelopmentFlywayReloader {
         if (fileWatcher == null) {
             return;
         }
-        for (DataSourceMigrations migrations : enabledDataSources()) {
+        for (DevelopmentMigrations migrations : enabledDataSources()) {
             for (Location location : migrations.configuration().getLocations()) {
                 if (location.isFileSystem()) {
                     Path directory = Path.of(location.getRootPath()).toAbsolutePath().normalize();
@@ -127,7 +123,7 @@ final class DevelopmentFlywayReloader {
         }
         List<Path> files = new ArrayList<>(change.changed());
         files.addAll(change.removed());
-        for (DataSourceMigrations migrations : enabledDataSources()) {
+        for (DevelopmentMigrations migrations : enabledDataSources()) {
             for (Location location : migrations.configuration().getLocations()) {
                 if (location.isClassPath() && anyUnderClassPathLocation(location, change.roots(), files)) {
                     restartOnceTheBatchIsDone();
@@ -173,13 +169,13 @@ final class DevelopmentFlywayReloader {
         return name.toString();
     }
 
-    private List<DataSourceMigrations> enabledDataSources() {
-        List<DataSourceMigrations> dataSources = new ArrayList<>();
+    private List<DevelopmentMigrations> enabledDataSources() {
+        List<DevelopmentMigrations> dataSources = new ArrayList<>();
         for (FlywayConfigurationProperties properties : context.getBeansOfType(FlywayConfigurationProperties.class)) {
             if (properties.isEnabled()) {
                 // no data source of the name, no Flyway: a restart would apply nothing
                 context.findBean(Flyway.class, Qualifiers.byName(properties.getNameQualifier()))
-                    .ifPresent(flyway -> dataSources.add(new DataSourceMigrations(flyway.getConfiguration(), properties.isCleanSchema(), properties.isAsync())));
+                    .ifPresent(flyway -> dataSources.add(new DevelopmentMigrations(flyway.getConfiguration(), properties.isCleanSchema(), properties.isAsync())));
             }
         }
         return dataSources;
@@ -188,88 +184,75 @@ final class DevelopmentFlywayReloader {
     /**
      * A resource watch is told in the middle of a batch, on the runtime's thread, which a restart waits for, and before
      * the batch knows whether a class changed. So the decision is left to a thread of its own, when the batch is done.
+     * One thread asks at a time: a change while it asks has it ask again once it is done.
      */
     private void restartOnceTheBatchIsDone() {
-        Thread.ofPlatform().daemon().name("micronaut-flyway-reload").start(() -> {
-            try {
+        askAgain.set(true);
+        if (asking.compareAndSet(false, true)) {
+            Thread.ofPlatform().daemon().name("micronaut-flyway-reload").start(this::askWhileChanged);
+        }
+    }
+
+    private void askWhileChanged() {
+        do {
+            while (askAgain.getAndSet(false)) {
+                restartIfAStartWouldApply();
+            }
+            asking.set(false);
+            // a change that came as the thread was leaving
+        } while (askAgain.get() && asking.compareAndSet(false, true));
+    }
+
+    private void restartIfAStartWouldApply() {
+        try {
+            while (true) {
                 while (runtime.isReloading()) {
                     runtime.whenReady().join();
                 }
                 // a batch that restarted the application, whichever one it was, ran Flyway with what the change left
-                if (context.equals(runtime.context().orElse(null)) && !runtime.isStartFailed()
-                    && startWouldApply() && restarting.compareAndSet(false, true)) {
+                if (!isServing()) {
+                    return;
+                }
+                boolean applies = startWouldApply();
+                if (runtime.isReloading()) {
+                    // a batch began as Flyway was asked: once it is done, this generation, if it still serves, asks again
+                    continue;
+                }
+                if (applies && isServing() && restarting.compareAndSet(false, true)) {
                     LOG.info("Restarting the application for the Flyway migrations that changed");
                     runtime.restart();
                 }
-            } catch (RuntimeException e) {
-                // the runtime reports a generation that fails to start itself
-                LOG.debug("The restart for the Flyway migrations that changed did not complete: {}", e.getMessage(), e);
+                return;
             }
-        });
+        } catch (RuntimeException e) {
+            // the runtime reports a generation that fails to start itself
+            LOG.debug("The restart for the Flyway migrations that changed did not complete: {}", e.getMessage(), e);
+        }
+    }
+
+    /**
+     * @return Whether the application this bean belongs to is the one the runtime serves, started, and not restarting
+     */
+    private boolean isServing() {
+        return !restarting.get() && context.isRunning() && context.equals(runtime.context().orElse(null)) && !runtime.isStartFailed();
     }
 
     /**
      * Whether a start would apply something and not fail: one data source that Flyway refuses fails the whole start, so
-     * every data source is asked, whichever one the change was for.
+     * every data source is asked, whichever one the change was for. What Flyway refuses is logged.
      */
     private boolean startWouldApply() {
         boolean applies = false;
         boolean refused = false;
-        for (DataSourceMigrations migrations : enabledDataSources()) {
-            StartOutcome outcome = migrations.whatAStartWouldDo();
-            applies |= outcome == StartOutcome.APPLY;
+        for (DevelopmentMigrations migrations : enabledDataSources()) {
+            DevelopmentMigrations.StartOutcome outcome = migrations.whatAStartWouldDo();
+            if (outcome.refusal() != null) {
+                LOG.error(outcome.refusal());
+            }
+            applies |= outcome.kind() == DevelopmentMigrations.Kind.APPLY;
             // what an asynchronous migration refuses is logged, and fails no start
-            refused |= outcome == StartOutcome.REFUSE && !migrations.async();
+            refused |= outcome.kind() == DevelopmentMigrations.Kind.REFUSE && !migrations.async();
         }
         return applies && !refused;
-    }
-
-    /**
-     * What a start would do for a data source.
-     */
-    private enum StartOutcome {
-        NOTHING, APPLY, REFUSE
-    }
-
-    /**
-     * The migrations of an enabled data source.
-     *
-     * @param configuration The configuration of its {@link Flyway}
-     * @param cleanSchema Whether a start cleans the schema first
-     * @param async Whether its migrations run apart from the start
-     */
-    private record DataSourceMigrations(Configuration configuration, boolean cleanSchema, boolean async) {
-
-        /**
-         * Asks a {@link Flyway} of its own with plugins of its own, since the plugin that scans the class path keeps what
-         * it found, and configurations copied from one another share it. Pending migrations are no failure, as they are
-         * none to a start. What Flyway refuses is logged.
-         */
-        StartOutcome whatAStartWouldDo() {
-            try {
-                ClassicConfiguration fresh = new ClassicConfiguration(configuration);
-                fresh.setPluginRegister(new PluginRegister());
-                List<ValidatePattern> ignored = new ArrayList<>(List.of(configuration.getIgnoreMigrationPatterns()));
-                ignored.add(ValidatePattern.fromPattern("*:pending"));
-                fresh.setIgnoreMigrationPatterns(ignored.toArray(ValidatePattern[]::new));
-                Flyway flyway = new Flyway(fresh);
-                ValidateResult validation = flyway.validateWithResult();
-                if (!validation.validationSuccessful) {
-                    if (cleanSchema) {
-                        // a start cleans the schema first, and applies the migrations as they are now
-                        return StartOutcome.APPLY;
-                    }
-                    if (configuration.isValidateOnMigrate()) {
-                        LOG.error("Flyway refuses the migrations as they are now. Put the applied migration back, and make the change in a new one: {}",
-                            validation.getAllErrorMessages());
-                        return StartOutcome.REFUSE;
-                    }
-                }
-                return flyway.info().pending().length > 0 ? StartOutcome.APPLY : StartOutcome.NOTHING;
-            } catch (FlywayException e) {
-                LOG.debug("Flyway cannot tell what changed, which a start reports: {}", e.getMessage(), e);
-                return StartOutcome.APPLY;
-            }
-        }
     }
 }

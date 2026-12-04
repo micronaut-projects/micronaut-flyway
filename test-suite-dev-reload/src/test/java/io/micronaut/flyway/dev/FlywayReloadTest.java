@@ -22,6 +22,7 @@ import ch.qos.logback.core.read.ListAppender;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.dev.tck.ReloadHarness;
 import io.micronaut.dev.tck.ReloadTck;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -70,6 +71,16 @@ class FlywayReloadTest {
 
     private final String url = "jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000";
     private final String otherUrl = "jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=10000";
+    private final List<ListAppender<ILoggingEvent>> logs = new ArrayList<>();
+
+    @AfterEach
+    void detachLogs() {
+        for (ListAppender<ILoggingEvent> appender : logs) {
+            reloaderLogger().detachAppender(appender);
+            appender.stop();
+        }
+        logs.clear();
+    }
 
     @BeforeAll
     static void initializeH2() throws ClassNotFoundException {
@@ -582,11 +593,16 @@ class FlywayReloadTest {
         harness.property("flyway.datasources." + name + ".enabled", "true");
     }
 
-    private static ListAppender<ILoggingEvent> reloaderLog() {
+    private ListAppender<ILoggingEvent> reloaderLog() {
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
-        ((Logger) LoggerFactory.getLogger("io.micronaut.flyway.DevelopmentFlywayReloader")).addAppender(appender);
+        reloaderLogger().addAppender(appender);
+        logs.add(appender);
         return appender;
+    }
+
+    private static Logger reloaderLogger() {
+        return (Logger) LoggerFactory.getLogger("io.micronaut.flyway.DevelopmentFlywayReloader");
     }
 
     private static void remove(ReloadHarness harness, String resource) throws IOException {
