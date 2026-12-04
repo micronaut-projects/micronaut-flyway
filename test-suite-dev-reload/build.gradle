@@ -1,6 +1,8 @@
 plugins {
     id 'java-library'
     id 'io.micronaut.build.internal.flyway-base'
+    // the reload tests are what cover the reloader of micronaut-flyway, so their coverage counts
+    id 'io.micronaut.build.internal.quality-checks'
 }
 
 tasks.withType(Test).configureEach {
