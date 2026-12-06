@@ -2,6 +2,7 @@ package io.micronaut.flyway
 
 import groovy.sql.Sql
 import org.flywaydb.core.Flyway
+import org.flywaydb.core.api.FlywayException
 import org.flywaydb.core.api.callback.Callback
 import org.flywaydb.core.api.callback.Context
 import org.flywaydb.core.api.callback.Event
@@ -242,6 +243,29 @@ class DevelopmentMigrationsSpec extends Specification {
     /**
      * A callback configured by its class name, which Flyway loads again when asked for its callbacks.
      */
+    void 'a SQL file named like a callback but malformed stays visible to the validation of migration names, which refuses the start'() {
+        given:
+        migration('V1__owners.sql', 'CREATE TABLE OWNERS (ID INT PRIMARY KEY);')
+        Flyway flyway = configure().validateMigrationNaming(true).load()
+        flyway.migrate()
+        migration('beforeValidate.backup.sql', 'SELECT 1;')
+        migration('V2__nick.sql', 'ALTER TABLE OWNERS ADD COLUMN NICK VARCHAR(30);')
+
+        when: 'a start would reject the name'
+        flyway.validateWithResult()
+
+        then:
+        thrown(FlywayException)
+
+        when:
+        DevelopmentMigrations.StartOutcome refused = outcome(flyway)
+
+        then: 'asking refuses the start too, rather than applying the pending migration'
+        refused.kind() == DevelopmentMigrations.Kind.REFUSE
+        refused.refusal().contains('beforeValidate.backup.sql')
+        tables().collect { it.toUpperCase() }.contains('OWNERS')
+    }
+
     static class NamedCallback implements Callback {
         boolean supports(Event event, Context context) { true }
         boolean canHandleInTransaction(Event event, Context context) { true }

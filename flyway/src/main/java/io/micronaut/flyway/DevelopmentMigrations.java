@@ -29,6 +29,8 @@ import org.flywaydb.core.api.resource.LoadableResource;
 import org.flywaydb.core.internal.configuration.models.EnvironmentModel;
 import org.flywaydb.core.internal.configuration.models.FlywayEnvironmentModel;
 import org.flywaydb.core.internal.plugin.PluginRegister;
+import org.flywaydb.core.internal.resource.ResourceName;
+import org.flywaydb.core.internal.resource.ResourceNameParser;
 import org.flywaydb.core.internal.scanner.Scanner;
 import org.jspecify.annotations.Nullable;
 
@@ -72,7 +74,7 @@ record DevelopmentMigrations(Configuration configuration, boolean cleanSchema, b
                 }
             }
             // Flyway runs the script callbacks it finds among the migrations whether or not it skips the default callbacks
-            probe.setResourceProvider(new WithoutCallbacks(probe.getResourceProvider(), probe.getSqlMigrationSeparator()));
+            probe.setResourceProvider(new WithoutCallbacks(probe.getResourceProvider(), new ResourceNameParser(probe)));
             List<ValidatePattern> ignored = new ArrayList<>(List.of(configuration.getIgnoreMigrationPatterns()));
             ignored.add(ValidatePattern.fromPattern("*:pending"));
             probe.setIgnoreMigrationPatterns(ignored.toArray(ValidatePattern[]::new));
@@ -122,12 +124,18 @@ record DevelopmentMigrations(Configuration configuration, boolean cleanSchema, b
 
     /**
      * The resources of the migrations without those of callbacks: Flyway turns a script named after a callback event,
-     * such as beforeValidate.sh, into a callback.
+     * such as beforeValidate.sh, into a callback. A resource is a callback when Flyway parses its name as one, so a
+     * malformed name, such as beforeValidate.backup.sql, stays visible to the validation of migration names.
      *
      * @param resources The resources
-     * @param separator The separator of a name and its description
+     * @param names The parser of resource names, as Flyway configured for the probe
      */
-    private record WithoutCallbacks(ResourceProvider resources, String separator) implements ResourceProvider {
+    private record WithoutCallbacks(ResourceProvider resources, ResourceNameParser names) implements ResourceProvider {
+
+        /**
+         * The suffixes of the scripts Flyway runs as callbacks, as its script migration resolver has them.
+         */
+        private static final String[] SCRIPT_SUFFIXES = {".cmd", ".bat", ".ps1", ".py", ".sh", ".bash"};
 
         @Override
         public @Nullable LoadableResource getResource(String name) {
@@ -143,18 +151,12 @@ record DevelopmentMigrations(Configuration configuration, boolean cleanSchema, b
 
         private boolean isCallback(String path) {
             String name = path.substring(path.lastIndexOf('/') + 1);
-            int dot = name.indexOf('.');
-            if (dot >= 0) {
-                name = name.substring(0, dot);
-            }
-            // the event comes first: a separator may also occur in its name
-            for (Event event : Event.values()) {
-                String id = event.getId();
-                if (name.equals(id) || !separator.isEmpty() && name.startsWith(id + separator)) {
-                    return true;
-                }
-            }
-            return false;
+            // as Flyway finds SQL callbacks, with the SQL migration suffixes, and script callbacks
+            return isCallback(names.parse(name)) || isCallback(names.parse(name, SCRIPT_SUFFIXES));
+        }
+
+        private static boolean isCallback(ResourceName name) {
+            return name.isValid() && Event.fromId(name.getPrefix()) != null;
         }
     }
 
