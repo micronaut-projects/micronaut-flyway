@@ -288,8 +288,11 @@ class FlywayReloadTest {
             harness.start();
 
             execute(url, "UPDATE \"flyway_schema_history\" SET \"checksum\" = 1 WHERE \"version\" = '1'");
+            ListAppender<ILoggingEvent> log = reloaderLog();
             Files.writeString(migrations.resolve("V2__owner_nick.sql"), V2_SQL);
 
+            // the watch saw the edit: the default data source refused it, so the restart is held back
+            awaitLogged(log, "checksum mismatch");
             assertStaysAtGeneration(harness, 1);
             assertFalse(columnExists(otherUrl, "OWNERS", "NICK"));
         }
@@ -623,6 +626,14 @@ class FlywayReloadTest {
 
     private static void awaitGeneration(ReloadHarness harness, int generation) throws TimeoutException {
         harness.runtime().awaitGeneration(generation, TIMEOUT);
+    }
+
+    private static void awaitLogged(ListAppender<ILoggingEvent> log, String message) throws InterruptedException {
+        long deadline = System.nanoTime() + TIMEOUT.toNanos();
+        while (List.copyOf(log.list).stream().noneMatch(event -> event.getLevel() == Level.ERROR && event.getFormattedMessage().contains(message))) {
+            assertTrue(System.nanoTime() < deadline, "no error with \"" + message + "\" was reported");
+            Thread.sleep(20);
+        }
     }
 
     private static void assertStaysAtGeneration(ReloadHarness harness, int generation) throws InterruptedException {
