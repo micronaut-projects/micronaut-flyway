@@ -18,6 +18,7 @@ package io.micronaut.flyway;
 import io.micronaut.core.annotation.Internal;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.FlywayException;
+import org.flywaydb.core.api.Location;
 import org.flywaydb.core.api.ResourceProvider;
 import org.flywaydb.core.api.callback.Event;
 import org.flywaydb.core.api.configuration.ClassicConfiguration;
@@ -120,6 +121,19 @@ record DevelopmentMigrations(Configuration configuration, boolean cleanSchema, b
                 }
             }
         }
+    }
+
+    /**
+     * Whether a file under a file system location is one of its migrations.
+     *
+     * @param location The file system location
+     * @param name The name of the file relative to the root of the location, with {@code /} between its segments
+     * @return Whether the location matches it: a location whose wildcard begins it, such as {@code *}{@code /migrations},
+     * has an empty root, and Flyway matches its paths with no leading {@code /}
+     */
+    static boolean matchesFileSystemFile(Location location, String name) {
+        String root = location.getRootPath();
+        return location.matchesPath(root.isEmpty() ? name : root + '/' + name);
     }
 
     /**

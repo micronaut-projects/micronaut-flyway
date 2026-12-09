@@ -3,6 +3,7 @@ package io.micronaut.flyway
 import groovy.sql.Sql
 import org.flywaydb.core.Flyway
 import org.flywaydb.core.api.FlywayException
+import org.flywaydb.core.api.Location
 import org.flywaydb.core.api.callback.Callback
 import org.flywaydb.core.api.callback.Context
 import org.flywaydb.core.api.callback.Event
@@ -292,5 +293,20 @@ class DevelopmentMigrationsSpec extends Specification {
         } finally {
             sql.close()
         }
+    }
+
+    @spock.lang.Unroll
+    void 'a file under the file system location #location is matched by its name under the root: #name is #matched'() {
+        expect:
+        DevelopmentMigrations.matchesFileSystemFile(new Location(location), name) == matched
+
+        where:
+        location                       | name                          | matched
+        'filesystem:*/migrations'      | 'module/migrations/V1__a.sql' | true
+        'filesystem:**/db/migration'   | 'app/db/migration/V1__a.sql'  | true
+        'filesystem:**/db/migration'   | 'app/db/other/V1__a.sql'      | false
+        'filesystem:src/*/db'          | 'main/db/V1__a.sql'           | true
+        'filesystem:src/*/db'          | 'main/other/V1__a.sql'        | false
+        'filesystem:/var/migrations'   | 'V1__a.sql'                   | true
     }
 }

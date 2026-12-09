@@ -135,7 +135,7 @@ final class DevelopmentFlywayReloader {
 
     private void filesChanged(FileChangeBatch batch, Location location) {
         for (Path file : batch.paths()) {
-            if (matches(location, location.getRootPath() + '/' + resourceName(batch.root().relativize(file)))) {
+            if (DevelopmentMigrations.matchesFileSystemFile(location, resourceName(batch.root().relativize(file)))) {
                 restartOnceTheBatchIsDone();
                 return;
             }
