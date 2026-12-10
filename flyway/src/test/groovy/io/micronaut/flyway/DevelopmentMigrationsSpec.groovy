@@ -7,9 +7,13 @@ import org.flywaydb.core.api.Location
 import org.flywaydb.core.api.callback.Callback
 import org.flywaydb.core.api.callback.Context
 import org.flywaydb.core.api.callback.Event
+import org.flywaydb.core.api.configuration.Configuration
 import org.flywaydb.core.api.configuration.FluentConfiguration
+import org.flywaydb.core.api.locations.LocationParser
+import org.flywaydb.core.api.resource.LoadableResource
 import org.flywaydb.core.api.migration.baseline.BaselineMigrationConfigurationExtension
 import org.codehaus.groovy.control.CompilationUnit
+import org.flywaydb.core.internal.scanner.ReadOnlyLocationHandler
 import org.codehaus.groovy.control.CompilerConfiguration
 import spock.lang.IgnoreIf
 import spock.lang.Specification
@@ -298,7 +302,7 @@ class DevelopmentMigrationsSpec extends Specification {
     @spock.lang.Unroll
     void 'a file under the file system location #location is matched by its name under the root: #name is #matched'() {
         expect:
-        DevelopmentMigrations.matchesFileSystemFile(new Location(location), name) == matched
+        DevelopmentMigrations.matchesFileSystemFile(new Location(location), Path.of(*name.split('/'))) == matched
 
         where:
         location                       | name                          | matched
@@ -308,5 +312,48 @@ class DevelopmentMigrationsSpec extends Specification {
         'filesystem:src/*/db'          | 'main/db/V1__a.sql'           | true
         'filesystem:src/*/db'          | 'main/other/V1__a.sql'        | false
         'filesystem:/var/migrations'   | 'V1__a.sql'                   | true
+    }
+
+    @spock.lang.Unroll
+    void 'a file under the Windows file system location #location is matched with the backslashes Flyway builds its pattern with: #name is #matched'() {
+        given: 'a location parsed as Flyway parses a file system location on Windows'
+        Location windows = LocationParser.parseLocation(location, 'classpath:', new WindowsFileSystem())
+
+        expect:
+        DevelopmentMigrations.matchesFileSystemFile(windows, Path.of(*name.split('/')), '\\') == matched
+
+        and: 'joined with slashes, as before, it never matches'
+        !DevelopmentMigrations.matchesFileSystemFile(windows, Path.of(*name.split('/')), '/')
+
+        where:
+        location                       | name                          | matched
+        'windowsfs:*/migrations'       | 'module/migrations/V1__a.sql' | true
+        'windowsfs:**/db/migration'    | 'app/db/migration/V1__a.sql'  | true
+        'windowsfs:**/db/migration'    | 'app/db/other/V1__a.sql'      | false
+        'windowsfs:src/*/db'           | 'main/db/V1__a.sql'           | true
+        'windowsfs:src/*/db'           | 'main/other/V1__a.sql'        | false
+    }
+
+    /**
+     * Flyway's file system location handler as it is on Windows: the separator of the platform is a backslash.
+     */
+    static class WindowsFileSystem implements ReadOnlyLocationHandler {
+        @Override
+        String getPrefix() { 'windowsfs:' }
+
+        @Override
+        Collection<LoadableResource> scanForResources(Location location, Configuration configuration) { [] }
+
+        @Override
+        Optional<LoadableResource> getResource(Location location, Configuration configuration) { Optional.empty() }
+
+        @Override
+        boolean handlesWildcards() { true }
+
+        @Override
+        String getPathSeparator() { '\\' }
+
+        @Override
+        String normalizePath(String path) { path.replace('/', '\\') }
     }
 }

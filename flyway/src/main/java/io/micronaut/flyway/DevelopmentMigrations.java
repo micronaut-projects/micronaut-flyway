@@ -35,6 +35,8 @@ import org.flywaydb.core.internal.resource.ResourceNameParser;
 import org.flywaydb.core.internal.scanner.Scanner;
 import org.jspecify.annotations.Nullable;
 
+import java.io.File;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -127,13 +129,33 @@ record DevelopmentMigrations(Configuration configuration, boolean cleanSchema, b
      * Whether a file under a file system location is one of its migrations.
      *
      * @param location The file system location
-     * @param name The name of the file relative to the root of the location, with {@code /} between its segments
-     * @return Whether the location matches it: a location whose wildcard begins it, such as {@code *}{@code /migrations},
-     * has an empty root, and Flyway matches its paths with no leading {@code /}
+     * @param relative The path of the file relative to the root of the location
+     * @return Whether the location matches it. Flyway builds the pattern of a file system location with the separator
+     * of the platform, so the path is joined with it too. A location whose wildcard begins it, such as
+     * {@code *}{@code /migrations}, has an empty root, and Flyway matches its paths with no leading separator
      */
-    static boolean matchesFileSystemFile(Location location, String name) {
-        String root = location.getRootPath();
-        return location.matchesPath(root.isEmpty() ? name : root + '/' + name);
+    static boolean matchesFileSystemFile(Location location, Path relative) {
+        return matchesFileSystemFile(location, relative, File.separator);
+    }
+
+    /**
+     * Whether a file under a file system location is one of its migrations, with the separator Flyway built the
+     * location with.
+     *
+     * @param location The file system location
+     * @param relative The path of the file relative to the root of the location
+     * @param separator The separator of the platform
+     * @return Whether the location matches it
+     */
+    static boolean matchesFileSystemFile(Location location, Path relative, String separator) {
+        StringBuilder path = new StringBuilder(location.getRootPath());
+        for (Path segment : relative) {
+            if (!path.isEmpty()) {
+                path.append(separator);
+            }
+            path.append(segment);
+        }
+        return location.matchesPath(path.toString());
     }
 
     /**

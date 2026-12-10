@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -598,6 +599,8 @@ class FlywayReloadTest {
 
     private ListAppender<ILoggingEvent> reloaderLog() {
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        // the reloader appends on a thread of its own while a test reads
+        appender.list = new CopyOnWriteArrayList<>();
         appender.start();
         reloaderLogger().addAppender(appender);
         logs.add(appender);
@@ -630,7 +633,7 @@ class FlywayReloadTest {
 
     private static void awaitLogged(ListAppender<ILoggingEvent> log, String message) throws InterruptedException {
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
-        while (List.copyOf(log.list).stream().noneMatch(event -> event.getLevel() == Level.ERROR && event.getFormattedMessage().contains(message))) {
+        while (log.list.stream().noneMatch(event -> event.getLevel() == Level.ERROR && event.getFormattedMessage().contains(message))) {
             assertTrue(System.nanoTime() < deadline, "no error with \"" + message + "\" was reported");
             Thread.sleep(20);
         }
