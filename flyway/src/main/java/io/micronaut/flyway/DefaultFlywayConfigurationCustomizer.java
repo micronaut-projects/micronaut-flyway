@@ -52,7 +52,7 @@ public class DefaultFlywayConfigurationCustomizer implements FlywayConfiguration
      * @param applicationContext the context used to look up Flyway beans
      * @param name the Flyway configuration name
      */
-    protected DefaultFlywayConfigurationCustomizer(ApplicationContext applicationContext, String name) {
+    public DefaultFlywayConfigurationCustomizer(ApplicationContext applicationContext, String name) {
         this.applicationContext = applicationContext;
         this.name = name;
     }
