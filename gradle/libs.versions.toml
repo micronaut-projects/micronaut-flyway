@@ -8,7 +8,7 @@ micronaut-data = "5.2.5"
 micronaut-sql = "7.2.1"
 micronaut-validation = "5.2.1"
 micronaut-gradle-plugin = "5.0.2"
-managed-flyway = "12.11.0"
+managed-flyway = "13.15.0"
 graal-svm = "25.0.5"
 
 [libraries]
