@@ -7,9 +7,9 @@ from jakarta.inject import Named, Singleton
 from micronaut.flyway import FlywayConfigurationCustomizer
 from org.flywaydb.core.api.configuration import FluentConfiguration
 from org.flywaydb.core.api.migration import JavaMigration
-# end::imports[]
 
 NAME = "books"
+# end::imports[]
 
 
 @Requires(property="spec.name", value="BooksFlywayConfigurationCustomizerTest")

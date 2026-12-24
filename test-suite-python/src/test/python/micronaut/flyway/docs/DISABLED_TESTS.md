@@ -13,7 +13,7 @@ The Python examples are compiled by every build and their tests run with `./grad
 - Last generated active `@Disabled` count: 2.
 - Last generated command: `rg -n "@Disabled\(" test-suite-python/src/test/python`.
 - Last full-suite command: `./gradlew :test-suite-python:test -Ppython-ci`.
-- Last full-suite result: build successful, 4 tests executed (2 test classes), 2 skipped (micronaut-core 5.2.3, micronaut-build 8.1.2).
+- Last full-suite result: build successful, 4 tests executed (2 test classes), 2 skipped (micronaut-core 5.4.0-SNAPSHOT, micronaut-build 8.4.0).
 
 ## Migration Rules
 

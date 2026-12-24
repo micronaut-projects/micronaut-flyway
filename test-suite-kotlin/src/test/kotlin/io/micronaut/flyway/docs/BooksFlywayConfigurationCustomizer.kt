@@ -8,9 +8,9 @@ import jakarta.inject.Named
 import jakarta.inject.Singleton
 import org.flywaydb.core.api.configuration.FluentConfiguration
 import org.flywaydb.core.api.migration.JavaMigration
-// end::imports[]
 
 private const val NAME = "books"
+// end::imports[]
 
 @Requires(property = "spec.name", value = "BooksFlywayConfigurationCustomizerTest")
 // tag::clazz[]
