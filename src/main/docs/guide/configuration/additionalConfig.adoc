@@ -65,7 +65,7 @@ Further customization of Flyway configuration can be done by providing a `@Named
 snippet::io.micronaut.flyway.docs.BooksFlywayConfigurationCustomizer[project-base="test-suite", tags="imports,clazz"]
 
 <1> The bean implements `FlywayConfigurationCustomizer`
-<2> A `JavaMigration` array is injected via a `@Named` qualifier
+<2> The `books` migrations are injected via a `@Named` qualifier
 <3> The migrations are set on the builder
 
 NOTE: Providing your own implementation of api:flyway.FlywayConfigurationCustomizer[] will override the default implementation which is used for the configuration of custom Flyway type implementations above. If you need to provide such types along with customizing the configuration, it must be done by your `FlywayConfigurationCustomizer` implementation. Your implementation may extend api:flyway.DefaultFlywayConfigurationCustomizer[] in order to retain the built-in behavior and augment it with further configuration adjustments of your own.
