@@ -55,6 +55,9 @@ snippet::io.micronaut.flyway.docs.CustomFlywayTypesFactory[project-base="test-su
 [.lang-python]
 NOTE: The Python compiler bridges the `list[JavaMigration]` return type as a `java.util.List` bean rather than the `JavaMigration[]` array bean the default configuration customizer looks up, so the migrations of a Python factory are applied through a custom api:flyway.FlywayConfigurationCustomizer[] as shown in the next section.
 
+[.lang-typescript]
+NOTE: A factory method written in TypeScript that returns `JavaMigration[]` declares a bean of type `java.util.List`, not the `JavaMigration[]` that the default configuration customizer looks up. So the migrations of a TypeScript factory are applied by a custom api:flyway.FlywayConfigurationCustomizer[], as shown in the next section.
+
 === Customizing Flyway Configuration
 
 Further customization of Flyway configuration can be done by providing a `@Named` implementation of api:flyway.FlywayConfigurationCustomizer[]. This allows you to directly set properties on Flyway's link:https://javadoc.io/doc/org.flywaydb/flyway-core/latest/org/flywaydb/core/api/configuration/FluentConfiguration.html[FluentConfiguration] builder before the migrations are executed. For example, you might want to set a property that is not yet supported in api:flyway.FlywayConfigurationProperties[], or you might want to override a configuration value based on some runtime calculation.
