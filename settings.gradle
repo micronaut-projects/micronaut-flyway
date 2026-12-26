@@ -6,7 +6,7 @@ pluginManagement {
 }
 
 plugins {
-    id 'io.micronaut.build.shared.settings' version '8.2.3'
+    id 'io.micronaut.build.shared.settings' version '8.4.0'
 }
 
 rootProject.name = 'flyway-parent'
@@ -15,6 +15,10 @@ include 'flyway'
 include 'flyway-bom'
 include 'test-suite-oracle'
 include 'test-suite-java'
+include 'test-suite-kotlin'
+include 'test-suite-groovy'
+include 'test-suite-python'
+include 'test-suite-typescript'
 include 'test-suite-serde'
 include 'test-suite-dev-reload'
 
@@ -28,5 +32,8 @@ micronautBuild {
     importMicronautCatalog("micronaut-data")
     importMicronautCatalog("micronaut-validation")
     importMicronautCatalog("micronaut-sql")
+
+    // until Micronaut Core 5.4.0 is released
+    requiresDevelopmentVersion("micronaut-core", "claude/typescript-spike-tsc-api")
 }
 
