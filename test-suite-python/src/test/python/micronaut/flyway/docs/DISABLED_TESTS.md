@@ -17,9 +17,8 @@ The Python examples are compiled by every build and their tests run with `./grad
 
 ## Migration Rules
 
-- The snippet classes live in `io.micronaut.flyway.docs` in every language: a Python source package cannot be the imported
-  Java package `micronaut.flyway` itself (the compiler generates its `__init__.py` for the imported
-  `FlywayConfigurationCustomizer` shim).
+- The snippet classes live in `io.micronaut.flyway.docs` in every language (`micronaut.flyway.docs` in Python), the package
+  that the `snippet::` macros of the guide name.
 - `V3__Migrate_books` extends Flyway's `BaseJavaMigration` like the Java example (version and description are derived
   from the class name); this example declares it as a top-level class of the factory module.
 - A Python test class is a `@MicronautTest` with `@Test` methods and plain `assert` statements; the tests verify that the
