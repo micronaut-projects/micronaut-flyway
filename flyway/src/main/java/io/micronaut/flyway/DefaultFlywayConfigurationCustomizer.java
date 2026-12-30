@@ -46,7 +46,13 @@ public class DefaultFlywayConfigurationCustomizer implements FlywayConfiguration
     private final ApplicationContext applicationContext;
     private final String name;
 
-    DefaultFlywayConfigurationCustomizer(ApplicationContext applicationContext, String name) {
+    /**
+     * Creates a customizer for the named Flyway configuration.
+     *
+     * @param applicationContext the context used to look up Flyway beans
+     * @param name the Flyway configuration name
+     */
+    public DefaultFlywayConfigurationCustomizer(ApplicationContext applicationContext, String name) {
         this.applicationContext = applicationContext;
         this.name = name;
     }
