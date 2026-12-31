@@ -1,5 +1,9 @@
 pluginManagement {
     repositories {
+        maven {
+            name = providers.gradleProperty('mavenCentralMirrorName').get()
+            url = uri(providers.gradleProperty('mavenCentralMirrorUrl').get())
+        }
         gradlePluginPortal()
         mavenCentral()
     }
@@ -36,4 +40,3 @@ micronautBuild {
     // until Micronaut Core 5.4.0 is released
     requiresDevelopmentVersion("micronaut-core", "claude/typescript-spike-tsc-api")
 }
-
